@@ -2,11 +2,38 @@
 
 Scraper data room booking / jadwal ruangan BINUS Maya (kampus Malang).
 
+## Cara jalanin (paling cepat)
+
+1. **Klik 2x `start.bat`** — otomatis install dependency (pertama kali) lalu
+   menyalakan server.
+2. Buka **http://127.0.0.1:8000/login** di browser.
+3. Klik **Masuk dengan Microsoft**, ketik email + password di jendela
+   Chromium yang muncul, selesaikan MFA. (Cuma perlu sekali.)
+4. Setelah masuk, pilih:
+   - **Dashboard** `/` → cek status session, tombol refresh
+   - **Peminjaman Lab** `/rooms` → tabel booking, filter tanggal/lab
+   - **Kalender** `/calendar` → import JSON / ambil dari email / tampilan kalender
+5. Matikan server: tekan **CTRL+C** di jendela `start.bat`.
+
+Kalau lebih nyaman lewat terminal:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+python web/app.py
+```
+
+Session sudah tersimpan di `.auth/state.json`, jadi biasanya nggak perlu login
+lagi — klik **Cek & Refresh Session** di dashboard cukup.
+
 ## Status
 
 - [x] Login BINUS Maya via Microsoft (OAuth2 authorization code flow)
 - [x] Refresh session headless + session `requests` siap pakai
 - [x] Scraper room booking / peminjaman lab (`getListRoom`, `getBookedRoom`, `getBookingShift`, `getDetailRoom`, + 4 status lainnya)
+- [x] Kalender + parser JSON
+- [x] Pembaca email IMAP (attachment/body JSON → kalender)
+- [x] Export JSON distil (`start`, `end`, `data_from`, `status`, `event`, `comment`, `additional`)
 
 ## Cara login
 
@@ -119,6 +146,123 @@ data = scrape("2026-10-19", location="MALANG")
 print(data["peminjaman"])
 ```
 
+## Kalender + parser JSON
+
+Alur yang diminta mentor: `JSON diekspor → email → diterima → parse → kalender`.
+Semua tahap sudah tersedia.
+
+Buka `http://127.0.0.1:8000/calendar`.
+
+- **Sinkron dari output** — baca semua `output/peminjaman*.json` ke kalender.
+- **Sinkron langsung dari BINUS** — rentang tanggal maks 7 hari.
+- **Import JSON** — tempel JSON dari email / pilih file `.json`. Parser menerima
+  array, objek `{data:[...]}`, `{peminjaman:[...]}`, atau map `{"2026-10-19":[...]}`.
+- **Hapus semua** — kosongkan store.
+
+Event disimpan di `data/events.json` (di-gitignore) dengan bentuk:
+
+```json
+{
+  "id": "hash stabil",
+  "date": "YYYY-MM-DD", "start": "13:20", "end": "15:00",
+  "title": "TUTORING", "room": "MLG0113A",
+  "person": "NAMA", "status": "Requested",
+  "source": "binus | import | output", "raw": {}
+}
+```
+
+Dari Python:
+
+```python
+from scraper.events import parse_payload, EventStore
+events = parse_payload(json_text)          # dari email
+added, total = EventStore().add(events)
+```
+
+## Format JSON distil (output standar)
+
+Semua event bisa diekspor ke format ringkas ini:
+
+```json
+{
+  "start": "2026-10-19T07:20:00",
+  "end": "2026-10-19T17:00:00",
+  "data_from": "binusmaya",
+  "status": "Requested",
+  "event": "IP Coaching by Hellomotion DKV",
+  "comment": "Ruang MLG0102 · TIFFANY NETHANIA SUSENO",
+  "additional": {
+    "Facility_ID": "MLG0102",
+    "BinusianID": "BN001794680",
+    "Description": "IP Coaching by Hellomotion DKV",
+    "Telephone": "085646647107",
+    "id": "51fdf1b66ce1b7bd",
+    "room": "MLG0102",
+    "person": "TIFFANY NETHANIA SUSENO",
+    "source": "output"
+  }
+}
+```
+
+- `data_from`: `binusmaya` (scrape/output), `email`, atau `manual`.
+  Bisa diganti lewat argumen/query `data_from` — tinggal ubah di
+  `DATA_FROM_MAP` (`scraper/events.py`) kalau mau nama lain.
+- `comment`: `Notes` dari data asli; kalau kosong, dibuat dari ruang + nama.
+- `additional`: JSON asli lengkap (json di dalam json), termasuk `id`, `room`,
+  `person`, `source`.
+
+Cara export:
+
+```powershell
+python scraper/events.py --data-from binusmaya      # -> data/distilled.json
+python scraper/room_booking.py --date 2026-10-19    # -> output/distilled_2026-10-19.json
+```
+
+Atau di UI `/calendar` klik **Download JSON**. Endpoint:
+`GET /api/calendar/export?data_from=binusmaya`.
+
+Format ini juga bisa di-import balik lewat **Import JSON** (ID stabil, nggak
+bikin duplikat).
+
+## Email → JSON → Kalender
+
+`scraper/mail_reader.py` membaca email lewat IMAP, lalu mengambil JSON dari:
+- attachment `.json` / `application/json`
+- body email yang isinya langsung `[...]` atau `{...}` (fallback)
+
+Event hasil parse langsung masuk `data/events.json`.
+
+Konfigurasi di `.env` (lihat `.env.example`):
+
+```ini
+MAIL_IMAP_HOST=imap.gmail.com
+MAIL_IMAP_PORT=993
+MAIL_USER=nama@gmail.com
+MAIL_PASSWORD=app-password       # jangan pakai password utama
+MAIL_MAILBOX=INBOX
+MAIL_MARK_SEEN=true
+MAIL_FETCH_LIMIT=20
+MAIL_POLL_MINUTES=0              # 0 = manual, misal 15 = tiap 15 menit
+```
+
+Untuk Microsoft 365, IMAP sering dinonaktifkan — pakai
+`MAIL_OAUTH_TOKEN` (OAuth2 XOAUTH2) kalau tenant mengizinkan.
+
+Pakai:
+- UI: `/calendar` → tombol **Ambil dari Email**
+- Endpoint: `POST /api/calendar/mail/fetch`, `GET /api/calendar/mail/config`
+- Python:
+
+```python
+from scraper.mail_reader import fetch
+from scraper.events import EventStore
+
+result = fetch()                  # baca email, parse JSON
+added, total = EventStore().add(result["events"])
+```
+
+Set `MAIL_POLL_MINUTES=15` kalau mau otomatis jalan di background tanpa klik.
+
 ## Web UI
 
 Ada halaman login + dashboard lokal:
@@ -134,6 +278,7 @@ python web/app.py
 - `/rooms` — tabel peminjaman lab. Pilih tanggal + lokasi + checkbox "Hanya lab",
   lalu **Muat Data**. Data di-cache 5 menit per tanggal+lokasi supaya nggak
   hammer server kampus.
+- `/calendar` — kalender + import JSON (lihat bagian Kalender).
 
 **UI ini sengaja nggak punya kolom password.** Password tetap diketik di
 domain resmi Microsoft. Kalau UI kita yang menerima password, itu pola
@@ -151,6 +296,7 @@ web/app.py               FastAPI + endpoint
 web/pages/login.html     halaman login
 web/pages/dashboard.html halaman status
 web/pages/rooms.html     tabel peminjaman lab
+web/pages/calendar.html  kalender + import JSON
 web/static/style.css     styling
 web/static/app.js        logic frontend (polling log live + tabel)
 ```
@@ -161,6 +307,8 @@ web/static/app.js        logic frontend (polling log live + tabel)
 auth/login.py      # login interaktif sekali, simpan .auth/state.json
 auth/session.py    # refresh headless + dump cookie
 api/client.py      # requests.Session yang sudah terautentikasi
+scraper/events.py  # parser JSON + store event kalender
+scraper/mail_reader.py  # IMAP -> attachment/body JSON -> event
 ```
 
 ## Cek cepat

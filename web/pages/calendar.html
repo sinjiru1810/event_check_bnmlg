@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kalender · BINUS Maya Room Check</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body data-page="calendar">
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1>Kalender Peminjaman</h1>
+          <p>JSON → parse → kalender</p>
+        </div>
+        <a class="btn btn--ghost" href="/" style="width: auto">← Dashboard</a>
+      </header>
+
+      <section class="card" style="margin-bottom: 20px">
+        <div class="controls">
+          <button class="btn btn--ghost" id="cal-prev" type="button" style="width: auto">←</button>
+          <div class="cal-month" id="cal-month">—</div>
+          <button class="btn btn--ghost" id="cal-next" type="button" style="width: auto">→</button>
+          <button class="btn btn--ghost" id="cal-today" type="button" style="width: auto">Hari ini</button>
+          <button class="btn btn--ghost" id="btn-sync-output" type="button" style="width: auto">
+            Sinkron dari output
+          </button>
+          <button class="btn btn--ghost" id="btn-export" type="button" style="width: auto">
+            Download JSON
+          </button>
+          <button class="btn btn--danger" id="btn-clear" type="button" style="width: auto">
+            Hapus semua
+          </button>
+        </div>
+
+        <details class="log-wrap" id="sync-box" style="display: block; margin-top: 14px">
+          <summary>Sinkron langsung dari BINUS (maks 7 hari)</summary>
+          <div class="controls" style="margin-top: 12px">
+            <div class="field" style="margin-bottom: 0">
+              <label for="sync-start">Dari</label>
+              <input class="input" id="sync-start" type="date" />
+            </div>
+            <div class="field" style="margin-bottom: 0">
+              <label for="sync-end">Sampai</label>
+              <input class="input" id="sync-end" type="date" />
+            </div>
+            <div class="field" style="margin-bottom: 0">
+              <label for="sync-location">Lokasi</label>
+              <select class="input" id="sync-location">
+                <option value="MALANG">MALANG</option>
+                <option value="MLGB">Bridging Campus Malang</option>
+                <option value="ML001">Malang (ML001)</option>
+              </select>
+            </div>
+            <button class="btn btn--primary" id="btn-sync" type="button" style="width: auto">
+              <span class="spinner"></span><span class="btn__label">Sinkron</span>
+            </button>
+          </div>
+        </details>
+      </section>
+
+      <div class="grid-stats">
+        <div class="stat">
+          <div class="stat__label">Event bulan ini</div>
+          <div class="stat__value" id="c-month">—</div>
+        </div>
+        <div class="stat">
+          <div class="stat__label">Total event tersimpan</div>
+          <div class="stat__value" id="c-total">—</div>
+        </div>
+        <div class="stat">
+          <div class="stat__label">Ruangan unik</div>
+          <div class="stat__value" id="c-rooms">—</div>
+        </div>
+      </div>
+
+      <section class="card calendar-card" style="padding: 0; overflow: hidden; margin-bottom: 20px">
+        <div class="cal-weekdays">
+          <div>Sen</div><div>Sel</div><div>Rab</div><div>Kam</div>
+          <div>Jum</div><div>Sab</div><div>Min</div>
+        </div>
+        <div class="cal-grid" id="cal-grid"></div>
+      </section>
+
+      <section class="card" style="margin-bottom: 20px">
+        <div class="card__head">
+          <h2 id="day-title">Detail hari</h2>
+          <p id="day-sub">Pilih tanggal di kalender.</p>
+        </div>
+        <div id="day-events" class="day-events"></div>
+      </section>
+
+      <section class="card" style="margin-bottom: 20px">
+        <div class="card__head">
+          <h2>Email → JSON</h2>
+          <p id="mail-status">Mengecek konfigurasi email…</p>
+        </div>
+        <div class="row">
+          <button class="btn btn--ghost" id="btn-mail-fetch" type="button" style="width: auto">
+            <span class="spinner"></span><span class="btn__label">Ambil dari Email</span>
+          </button>
+        </div>
+        <div id="mail-results" class="day-events" style="margin-top: 12px"></div>
+      </section>
+
+      <section class="card">
+        <div class="card__head">
+          <h2>Import JSON</h2>
+          <p>Tempel isi JSON hasil ekspor/email, atau pilih file .json.</p>
+        </div>
+        <textarea class="input" id="import-text" rows="7" placeholder='[{ "date": "2026-10-19", "start": "13:20", "end": "15:00", "title": "TUTORING", "room": "MLG0113A" }]'></textarea>
+        <div class="row" style="margin-top: 12px">
+          <input id="import-file" type="file" accept=".json,application/json" style="display: none" />
+          <button class="btn btn--ghost" id="btn-pick-file" type="button">Pilih file</button>
+          <button class="btn btn--primary" id="btn-import" type="button" style="width: auto">
+            <span class="spinner"></span><span class="btn__label">Import JSON</span>
+          </button>
+        </div>
+      </section>
+
+      <p class="footer-note">
+        Event disimpan di <code>data/events.json</code> (di-gitignore) · endpoint
+        <code>/api/calendar</code>
+      </p>
+    </main>
+
+    <div class="toast" id="toast"></div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

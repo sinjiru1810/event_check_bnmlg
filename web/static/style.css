@@ -591,6 +591,154 @@ a:hover {
   border-color: rgba(244, 63, 94, 0.45);
 }
 
+/* ------------------------------------------------------------- calendar */
+.cal-month {
+  flex: 0 0 auto;
+  min-width: 150px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  padding-bottom: 11px;
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.cal-weekdays div {
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cal-day {
+  min-height: 106px;
+  padding: 8px;
+  border-right: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+  transition: background 0.12s;
+  overflow: hidden;
+}
+
+.cal-day:nth-child(7n) {
+  border-right: none;
+}
+
+.cal-day:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.cal-day.is-other {
+  opacity: 0.32;
+}
+
+.cal-day.is-today .cal-daynum {
+  color: var(--accent-2);
+  font-weight: 700;
+}
+
+.cal-day.is-selected {
+  background: rgba(225, 29, 46, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(225, 29, 46, 0.45);
+}
+
+.cal-daynum {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.cal-ev {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.35;
+  padding: 3px 6px;
+  margin-bottom: 3px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbdca0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-ev--approved {
+  background: rgba(34, 197, 94, 0.14);
+  color: #a7f0c0;
+}
+
+.cal-ev--import {
+  background: rgba(96, 128, 255, 0.16);
+  color: #bfcbff;
+}
+
+.cal-more {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding-left: 2px;
+}
+
+.day-events {
+  display: grid;
+  gap: 2px;
+}
+
+.day-event {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 14px;
+  padding: 11px 2px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13.5px;
+}
+
+.day-event:first-child {
+  border-top: none;
+}
+
+.day-event time {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  color: #c8d1e2;
+}
+
+.day-event strong {
+  display: block;
+  color: #e9eefb;
+  font-weight: 550;
+}
+
+.day-event span {
+  display: block;
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-top: 2px;
+}
+
+.day-events .empty {
+  color: var(--muted);
+  font-size: 13.5px;
+  padding: 12px 0;
+}
+
+#import-text {
+  resize: vertical;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
 /* --------------------------------------------------------- rooms / table */
 .controls {
   display: flex;

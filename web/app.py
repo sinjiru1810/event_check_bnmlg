@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -33,12 +34,15 @@ import time
 from datetime import date as _date
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 WEB = Path(__file__).resolve().parent
 AUTH_DIR = ROOT / ".auth"
 STATE_PATH = AUTH_DIR / "state.json"
@@ -116,6 +120,11 @@ def rooms_page() -> FileResponse:
     return FileResponse(WEB / "pages" / "rooms.html")
 
 
+@app.get("/calendar")
+def calendar_page() -> FileResponse:
+    return FileResponse(WEB / "pages" / "calendar.html")
+
+
 # --------------------------------------------------------------------------- #
 # api
 # --------------------------------------------------------------------------- #
@@ -190,6 +199,178 @@ def api_rooms(
         "locations": result["locations"],
         "lab_rooms": result["lab_rooms"],
         "rows": rows,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# calendar
+# --------------------------------------------------------------------------- #
+def _event_store():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scraper.events import EventStore
+
+    return EventStore()
+
+
+@app.get("/api/calendar")
+def api_calendar(month: str | None = None) -> dict:
+    store = _event_store()
+    if month and re.fullmatch(r"\d{4}-\d{2}", month.strip()):
+        events = store.by_month(month.strip())
+    else:
+        events = store.all()
+    return {"month": month, "count": len(events), "events": events}
+
+
+@app.get("/api/calendar/export")
+def api_calendar_export(data_from: str | None = None):
+    """Export semua event ke format distil + simpan ke data/distilled.json."""
+    from scraper.events import EventStore, distill_all
+
+    exported = distill_all(_event_store().all(), data_from)
+    path = ROOT / "data" / "distilled.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(exported, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return exported
+
+
+@app.post("/api/calendar/import")
+async def api_calendar_import(request: Request):
+    """Terima JSON mentah (dari email) atau array event yang sudah jadi."""
+    from scraper.events import parse_payload, parse_structure
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "Body harus JSON."})
+
+    source = "import"
+    if isinstance(body, dict):
+        source = str(body.get("source") or "import")
+
+    try:
+        if isinstance(body, dict) and "text" in body:
+            events = parse_payload(str(body["text"]), source)
+        elif isinstance(body, dict) and "events" in body:
+            events = parse_structure(body["events"], source)
+        else:
+            events = parse_structure(body, source)
+    except json.JSONDecodeError as exc:
+        return JSONResponse(
+            status_code=400, content={"error": f"JSON tidak valid: {exc}"}
+        )
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"error": str(exc)})
+
+    added, total = _event_store().add(events)
+    return {"parsed": len(events), "added": added, "total": total}
+
+
+@app.post("/api/calendar/sync-output")
+def api_calendar_sync_output(include_detail: bool = False):
+    """Ambil event dari file JSON hasil scrape di folder output/."""
+    from scraper.events import from_detail, parse_payload
+
+    output_dir = ROOT / "output"
+    events: list[dict] = []
+    for path in sorted(output_dir.glob("peminjaman*.json")):
+        events.extend(parse_payload(path.read_text(encoding="utf-8"), source="output"))
+
+    if include_detail:
+        for path in sorted(output_dir.glob("getDetailRoom*.json")):
+            try:
+                events.extend(from_detail(json.loads(path.read_text(encoding="utf-8")), source="output"))
+            except Exception:
+                continue
+
+    added, total = _event_store().add(events)
+    return {"files": len(list(output_dir.glob("*.json"))), "parsed": len(events), "added": added, "total": total}
+
+
+class CalendarSyncRequest(BaseModel):
+    start: str
+    end: str
+    location: str = "MALANG"
+
+
+@app.post("/api/calendar/sync")
+def api_calendar_sync(payload: CalendarSyncRequest):
+    """Tarik peminjaman langsung dari BINUS untuk rentang tanggal (maks 7 hari)."""
+    from datetime import timedelta
+
+    from scraper.events import EventStore, from_peminjaman
+    from scraper.room_booking import SessionExpired, scrape
+
+    try:
+        start_day = _date.fromisoformat(payload.start)
+        end_day = _date.fromisoformat(payload.end)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "Format tanggal YYYY-MM-DD."})
+
+    if end_day < start_day:
+        return JSONResponse(status_code=400, content={"error": "Tanggal akhir sebelum tanggal mulai."})
+
+    number_of_days = (end_day - start_day).days + 1
+    if number_of_days > 7:
+        return JSONResponse(
+            status_code=400, content={"error": "Maksimal 7 hari sekali sinkron."}
+        )
+
+    events: list[dict] = []
+    for offset in range(number_of_days):
+        day = (start_day + timedelta(days=offset)).isoformat()
+        try:
+            result = scrape(day, payload.location.upper())
+        except SessionExpired as exc:
+            return JSONResponse(status_code=503, content={"error": str(exc)})
+        except Exception as exc:
+            return JSONResponse(status_code=502, content={"error": f"{day}: {exc}"})
+        events.extend(from_peminjaman(result["peminjaman"], day, source="binus"))
+        time.sleep(0.3)
+
+    added, total = EventStore().add(events)
+    return {"days": number_of_days, "parsed": len(events), "added": added, "total": total}
+
+
+@app.delete("/api/calendar/events")
+def api_calendar_clear() -> dict:
+    return {"cleared": _event_store().clear()}
+
+
+@app.get("/api/calendar/mail/config")
+def api_mail_config() -> dict:
+    from scraper.mail_reader import public_config
+
+    return public_config()
+
+
+@app.post("/api/calendar/mail/fetch")
+def api_mail_fetch(
+    limit: int | None = None,
+    mark_seen: bool | None = None,
+    mailbox: str | None = None,
+):
+    """Ambil JSON dari email lalu langsung masuk event store."""
+    from scraper.mail_reader import MailError, fetch
+
+    try:
+        result = fetch(limit=limit, mark_seen=mark_seen, mailbox=mailbox)
+    except MailError as exc:
+        return JSONResponse(status_code=503, content={"error": str(exc)})
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"error": str(exc)})
+
+    added, total = _event_store().add(result["events"])
+    return {
+        "mailbox": result["mailbox"],
+        "scanned": result["scanned"],
+        "messages": result["messages"],
+        "parsed": result["parsed"],
+        "added": added,
+        "total": total,
     }
 
 
@@ -287,6 +468,37 @@ def api_logout() -> dict:
     for path in (STATE_PATH, COOKIES_PATH):
         path.unlink(missing_ok=True)
     return {"ok": True, "status": _status()}
+
+
+# --------------------------------------------------------------------------- #
+# background mail poller (opsional, MAIL_POLL_MINUTES > 0)
+# --------------------------------------------------------------------------- #
+def _start_mail_poller() -> None:
+    def loop() -> None:
+        while True:
+            try:
+                from scraper.mail_reader import config, fetch
+
+                minutes = config()["poll_minutes"]
+            except Exception:
+                minutes = 0
+
+            if minutes <= 0:
+                time.sleep(60)
+                continue
+
+            time.sleep(minutes * 60)
+            try:
+                result = fetch()
+                if result["events"]:
+                    _event_store().add(result["events"])
+            except Exception:
+                pass  # poller tidak boleh bikin server mati
+
+    threading.Thread(target=loop, daemon=True, name="mail-poller").start()
+
+
+_start_mail_poller()
 
 
 if __name__ == "__main__":

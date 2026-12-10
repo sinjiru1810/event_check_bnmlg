@@ -486,8 +486,302 @@ function initRooms() {
   load();
 }
 
+/* ---------------------------------------------------------------- calendar */
+function initCalendar() {
+  const grid = $("#cal-grid");
+  const monthLabel = $("#cal-month");
+  const dayTitle = $("#day-title");
+  const daySub = $("#day-sub");
+  const dayEvents = $("#day-events");
+  const importText = $("#import-text");
+  const importFile = $("#import-file");
+
+  const pad = (value) => String(value).padStart(2, "0");
+  const iso = (date) =>
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+  const today = new Date();
+  let viewYear = today.getFullYear();
+  let viewMonth = today.getMonth();
+  let selected = iso(today);
+  let events = [];
+
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    })[char]);
+
+  const prettyDate = (value) => {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Date(year, month - 1, day).toLocaleDateString("id-ID", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  };
+
+  function eventClass(event) {
+    if (String(event.source).toLowerCase() === "import") return "cal-ev--import";
+    if (String(event.status).toLowerCase() === "approved") return "cal-ev--approved";
+    return "";
+  }
+
+  async function load() {
+    try {
+      const data = await api("/api/calendar");
+      events = data.events;
+      render();
+    } catch (error) {
+      toast(`Gagal memuat kalender: ${error.message}`, "err");
+    }
+  }
+
+  async function busy(button, action) {
+    button.disabled = true;
+    button.classList.add("is-loading");
+    try {
+      await action();
+    } catch (error) {
+      toast(error.message, "err");
+    } finally {
+      button.disabled = false;
+      button.classList.remove("is-loading");
+    }
+  }
+
+  function render() {
+    monthLabel.textContent = new Date(viewYear, viewMonth, 1).toLocaleDateString(
+      "id-ID",
+      { month: "long", year: "numeric" }
+    );
+
+    const byDate = new Map();
+    for (const event of events) {
+      const key = event.date;
+      if (!byDate.has(key)) byDate.set(key, []);
+      byDate.get(key).push(event);
+    }
+    for (const list of byDate.values()) {
+      list.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    }
+
+    const first = new Date(viewYear, viewMonth, 1);
+    const offset = (first.getDay() + 6) % 7; // Senin = 0
+    const start = new Date(viewYear, viewMonth, 1 - offset);
+    const todayIso = iso(new Date());
+    const monthPrefix = `${viewYear}-${pad(viewMonth + 1)}`;
+
+    let html = "";
+    for (let index = 0; index < 42; index += 1) {
+      const current = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
+      const key = iso(current);
+      const list = byDate.get(key) || [];
+      const classes = ["cal-day"];
+      if (current.getMonth() !== viewMonth) classes.push("is-other");
+      if (key === todayIso) classes.push("is-today");
+      if (key === selected) classes.push("is-selected");
+
+      const entries = list
+        .slice(0, 3)
+        .map(
+          (event) =>
+            `<span class="cal-ev ${eventClass(event)}" title="${escapeHtml(event.title)}">${escapeHtml(event.start)} ${escapeHtml(event.title)}</span>`
+        )
+        .join("");
+      const more = list.length > 3 ? `<span class="cal-more">+${list.length - 3} lagi</span>` : "";
+
+      html += `<div class="${classes.join(" ")}" data-date="${key}">
+        <div class="cal-daynum">${current.getDate()}</div>${entries}${more}
+      </div>`;
+    }
+    grid.innerHTML = html;
+
+    const monthEvents = events.filter((event) => String(event.date).startsWith(monthPrefix));
+    $("#c-month").textContent = monthEvents.length;
+    $("#c-total").textContent = events.length;
+    $("#c-rooms").textContent = new Set(monthEvents.map((event) => event.room).filter(Boolean)).size;
+
+    const dayList = (byDate.get(selected) || []).slice().sort((a, b) =>
+      String(a.start).localeCompare(String(b.start))
+    );
+    dayTitle.textContent = prettyDate(selected);
+    daySub.textContent = `${dayList.length} event`;
+
+    if (!dayList.length) {
+      dayEvents.innerHTML = '<div class="empty">Tidak ada event di tanggal ini.</div>';
+    } else {
+      dayEvents.innerHTML = dayList
+        .map(
+          (event) => `<div class="day-event">
+            <time>${escapeHtml(event.start)}–${escapeHtml(event.end)}</time>
+            <div>
+              <strong>${escapeHtml(event.title)}</strong>
+              <span>${escapeHtml(event.room)} · ${escapeHtml(event.person)} · ${escapeHtml(event.status)} · ${escapeHtml(event.source)}</span>
+            </div>
+          </div>`
+        )
+        .join("");
+    }
+  }
+
+  grid.addEventListener("click", (event) => {
+    const cell = event.target.closest(".cal-day");
+    if (!cell) return;
+    selected = cell.dataset.date;
+    const [year, month] = selected.split("-").map(Number);
+    viewYear = year;
+    viewMonth = month - 1;
+    render();
+  });
+
+  $("#cal-prev").addEventListener("click", () => {
+    viewMonth -= 1;
+    if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+    render();
+  });
+  $("#cal-next").addEventListener("click", () => {
+    viewMonth += 1;
+    if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+    render();
+  });
+  $("#cal-today").addEventListener("click", () => {
+    const now = new Date();
+    viewYear = now.getFullYear();
+    viewMonth = now.getMonth();
+    selected = iso(now);
+    render();
+  });
+
+  $("#btn-sync-output").addEventListener("click", (event) =>
+    busy(event.currentTarget, async () => {
+      const result = await api("/api/calendar/sync-output", { method: "POST" });
+      await load();
+      toast(`${result.parsed} event dibaca, ${result.added} baru.`, "ok");
+    })
+  );
+
+  $("#btn-export").addEventListener("click", async () => {
+    try {
+      const data = await api("/api/calendar/export?data_from=binusmaya");
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `distilled-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast(`${data.length} event diekspor ke JSON.`, "ok");
+    } catch (error) {
+      toast(`Gagal export: ${error.message}`, "err");
+    }
+  });
+
+  $("#btn-clear").addEventListener("click", async () => {
+    if (!confirm("Hapus semua event dari kalender?")) return;
+    try {
+      const result = await api("/api/calendar/events", { method: "DELETE" });
+      await load();
+      toast(`${result.cleared} event dihapus.`, "ok");
+    } catch (error) {
+      toast(error.message, "err");
+    }
+  });
+
+  $("#btn-sync").addEventListener("click", (event) =>
+    busy(event.currentTarget, async () => {
+      const result = await api("/api/calendar/sync", {
+        method: "POST",
+        body: JSON.stringify({
+          start: $("#sync-start").value,
+          end: $("#sync-end").value,
+          location: $("#sync-location").value,
+        }),
+      });
+      await load();
+      toast(`${result.days} hari, ${result.added} event baru.`, "ok");
+    })
+  );
+
+  $("#btn-pick-file").addEventListener("click", () => importFile.click());
+  importFile.addEventListener("change", async () => {
+    const file = importFile.files && importFile.files[0];
+    if (!file) return;
+    importText.value = await file.text();
+    toast(`File ${file.name} dibaca. Klik Import JSON.`, "ok");
+  });
+
+  $("#btn-import").addEventListener("click", (event) =>
+    busy(event.currentTarget, async () => {
+      if (!importText.value.trim()) {
+        toast("Tempel JSON atau pilih file dulu ya.", "err");
+        return;
+      }
+      const result = await api("/api/calendar/import", {
+        method: "POST",
+        body: JSON.stringify({ text: importText.value }),
+      });
+      await load();
+      toast(`${result.parsed} event terbaca, ${result.added} baru.`, "ok");
+    })
+  );
+
+  async function loadMailConfig() {
+    try {
+      const cfg = await api("/api/calendar/mail/config");
+      $("#mail-status").textContent = cfg.configured
+        ? `${cfg.user} @ ${cfg.host} · ${cfg.mailbox} · auth ${cfg.auth} · polling ${cfg.poll_minutes ? `${cfg.poll_minutes} menit` : "mati"}`
+        : "Belum dikonfigurasi. Isi MAIL_IMAP_HOST, MAIL_USER, dan MAIL_PASSWORD (atau MAIL_OAUTH_TOKEN) di .env.";
+    } catch (error) {
+      $("#mail-status").textContent = `Gagal cek konfigurasi: ${error.message}`;
+    }
+  }
+
+  $("#btn-mail-fetch").addEventListener("click", (event) =>
+    busy(event.currentTarget, async () => {
+      const result = await api("/api/calendar/mail/fetch", { method: "POST" });
+      await load();
+
+      if (!result.messages.length) {
+        $("#mail-results").innerHTML = '<div class="empty">Tidak ada email dengan JSON.</div>';
+      } else {
+        $("#mail-results").innerHTML = result.messages
+          .map(
+            (message) => `<div class="day-event">
+              <time>${escapeHtml(message.events)} event</time>
+              <div>
+                <strong>${escapeHtml(message.subject || "(tanpa subjek)")}</strong>
+                <span>${escapeHtml(message.from)} · ${escapeHtml(message.attachments.join(", ") || "tanpa attachment")}${message.errors.length ? " · " + escapeHtml(message.errors.join("; ")) : ""}</span>
+              </div>
+            </div>`
+          )
+          .join("");
+      }
+
+      toast(
+        `${result.parsed} event dibaca, ${result.added} baru dari ${result.scanned} email.`,
+        "ok"
+      );
+    })
+  );
+
+  $("#sync-start").value = iso(today);
+  $("#sync-end").value = iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6));
+  loadMailConfig();
+  load();
+}
+
 /* ------------------------------------------------------------------- boot */
 const page = document.body.dataset.page;
 if (page === "login") initLogin();
 if (page === "dashboard") initDashboard();
 if (page === "rooms") initRooms();
+if (page === "calendar") initCalendar();

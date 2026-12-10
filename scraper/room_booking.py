@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from api.client import session as make_http_session
+from scraper.events import distill_all, from_peminjaman
 
 BASE_URL = "https://acadservices.apps.binus.ac.id/services/ci/index.php/"
 REFERER = "https://acadservices.apps.binus.ac.id/newstaff/"
@@ -264,6 +265,13 @@ def scrape(day: str, location: str = DEFAULT_LOCATION) -> dict:
     """
     http = http_session()
 
+    # getFilterData butuh employeeID di session dan kadang error walaupun
+    # endpoint room lain tetap jalan. Data lokasi tidak wajib, jadi toleran.
+    try:
+        locations = get_locations(http)
+    except Exception:
+        locations = []
+
     rooms = get_rooms(http, location)
     lab_rooms = filter_lab_rooms(rooms)
 
@@ -278,7 +286,7 @@ def scrape(day: str, location: str = DEFAULT_LOCATION) -> dict:
         "date": day,
         "location": location,
         "scraped_at": datetime.now().isoformat(timespec="seconds"),
-        "locations": get_locations(http),
+        "locations": locations,
         "shifts": get_shifts(http, location),
         "rooms": rooms,
         "lab_rooms": lab_rooms,
@@ -356,6 +364,16 @@ def save(result: dict, out_dir: Path) -> list[Path]:
         encoding="utf-8",
     )
     written.append(lab_summary)
+
+    distilled = distill_all(
+        from_peminjaman(result["peminjaman"], day, source="binus"),
+        data_from="binusmaya",
+    )
+    distilled_path = out_dir / f"distilled_{day}.json"
+    distilled_path.write_text(
+        json.dumps(distilled, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    written.append(distilled_path)
     return written
 
 
